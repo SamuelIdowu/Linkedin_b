@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "LinkedIn Identity Verification Bypass",
+  "version": "2.2.0",
+  "description": "Forces identity verification completed + DOM fix for verification steps.",
+  "host_permissions": ["*://*.linkedin.com/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": ["*://*.linkedin.com/*"],
+    "js": ["bypass.js"],
+    "run_at": "document_start",
+    "all_frames": true,
+    "world": "MAIN"
+  }],
+  "action": { "default_title": "LinkedIn Identity Bypass" }
+}

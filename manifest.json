@@ -23,9 +23,5 @@
   }],
   "action": {
     "default_title": "LinkedIn Identity Bypass"
-  },
-  "icons": {
-    "48": "icon.png",
-    "128": "icon128.png"
   }
 }

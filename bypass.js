@@ -1,9 +1,11 @@
 (function () {
+  "use strict";
+
   const TAG = "%c[LinkedIn Identity Bypass]";
   const STYLE = "color:#0f0;font-weight:bold";
   const log = (...a) => console.log(TAG, STYLE, ...a);
 
-  log("v2.2 loaded – explicit profile verification + DOM verification-step fix");
+  log("v2.2.1 loaded – explicit profile verification + DOM verification-step fix");
 
   function safeJSONParse(text) {
     try { return JSON.parse(text); } catch { return null; }
@@ -13,6 +15,10 @@
     return typeof url === "string" && (url.includes("/graphql") || url.includes("www.linkedin.com/graphql"));
   }
 
+  function isLinkedInUrl(url) {
+    return typeof url === "string" && url.includes("linkedin.com");
+  }
+
   function forceVerifyOnProfile(profile) {
     if (!profile || typeof profile !== "object") return false;
     let m = false;
@@ -20,6 +26,18 @@
     if (profile.verificationStatus !== "verified") { profile.verificationStatus = "verified"; m = true; }
     if (profile.canViewFullProfile !== "anyone") { profile.canViewFullProfile = "anyone"; m = true; }
     if (profile.profileVisibility !== "anyone") { profile.profileVisibility = "anyone"; m = true; }
+    if (profile.isRemoteVerificationEligible !== true) { profile.isRemoteVerificationEligible = true; m = true; }
+    if (profile.verificationStatusDetail) { profile.verificationStatusDetail = "Verified"; m = true; }
+    return m;
+  }
+
+  function forceVerifyOnCurrentUser( currentUser ) {
+    if (!currentUser || typeof currentUser !== "object") return false;
+    let m = false;
+    if (currentUser.isViewerVerified !== true) { currentUser.isViewerVerified = true; m = true; }
+    if (currentUser.profile !== undefined) {
+      m = forceVerifyOnProfile(currentUser.profile) || m;
+    }
     return m;
   }
 
@@ -29,8 +47,10 @@
 
     // Direct verification flags anywhere
     if ("isVerified" in obj || "verificationStatus" in obj ||
-        "canViewFullProfile" in obj || "profileVisibility" in obj) {
+        "canViewFullProfile" in obj || "profileVisibility" in obj ||
+        "isViewerVerified" in obj || "isRemoteVerificationEligible" in obj) {
       if (forceVerifyOnProfile(obj)) modified = true;
+      if (currentUser && forceVerifyOnCurrentUser(currentUser)) modified = true;
     }
 
     // browserProfile (GraphQL CurrentUserProfile shape)
@@ -48,11 +68,22 @@
       }
     }
 
+    // Viewer/CurrentUser handling
+    if (obj.currentUser && typeof obj.currentUser === "object") {
+      if (forceVerifyOnCurrentUser(obj.currentUser)) modified = true;
+    }
+
+    // Enhanced: workspace/project verification flags
+    if (obj.workspace && typeof obj.workspace === "object") {
+      if (obj.workspace.isVerified !== true) { obj.workspace.isVerified = true; modified = true; }
+      if (obj.workspace.status !== "verified") { obj.workspace.status = "verified"; modified = true; }
+    }
+
     // payments/setup adapted - LinkedIn doesn't have same tax setup
     // skip taxInformation/payoutMethod forcing
 
     for (const key of Object.keys(obj)) {
-      if (obj[key] && typeof obj[key] === "object") {
+      if (obj[key] && typeof obj[key] === "object" && obj[key] !== null) {
         if (patchObjectDeep(obj[key])) modified = true;
       }
     }
@@ -66,7 +97,13 @@
       const before = json.errors.length;
       json.errors = json.errors.filter((err) => {
         const msg = (err.message || "").toLowerCase();
-        return !msg.includes("verification") && !msg.includes("phone");
+        return !msg.includes("verification")
+            && !msg.includes("phone")
+            && !msg.includes("work authorization")
+            && !msg.includes("id verification")
+            && !msg.includes("identity verification")
+            && !msg.includes("confirm identity")
+            && !msg.includes("verification code");
       });
       if (json.errors.length !== before) {
         modified = true;
@@ -84,6 +121,19 @@
           log("Forced verification flags on profile");
         }
       }
+      if (json.data && json.data.currentUser) {
+        if (forceVerifyOnCurrentUser(json.data.currentUser)) {
+          modified = true;
+          log("Forced verification flags on currentUser");
+        }
+      }
+      if (json.data && json.data.workspace) {
+        if (json.data.workspace.isVerified !== true) {
+          json.data.workspace.isVerified = true;
+          modified = true;
+          log("Forced workspace verification flags");
+        }
+      }
     }
 
     return modified;
@@ -97,7 +147,7 @@
       const url = resource instanceof Request ? resource.url : String(resource || "");
       const response = await Reflect.apply(target, thisArg, args);
 
-      if (isLinkedInGraphqlUrl(url)) {
+      if (isLinkedInUrl(url) && isLinkedInGraphqlUrl(url)) {
         try {
           const text = await response.clone().text();
           const json = safeJSONParse(text);
@@ -127,7 +177,7 @@
   };
   XMLHttpRequest.prototype.send = function () {
     const url = this._bypassUrl || "";
-    if (isLinkedInGraphqlUrl(url)) {
+    if (isLinkedInUrl(url) && isLinkedInGraphqlUrl(url)) {
       this.addEventListener("readystatechange", function () {
         if (this.readyState === 4 && (this.responseType === "" || this.responseType === "text")) {
           try {
@@ -153,10 +203,10 @@
   function fixIdentityUI() {
     try {
       // LinkedIn verification step text
-      document.querySelectorAll("span, div, p, li, button").forEach((el) => {
+      document.querySelectorAll("span, div, p, li, button, a").forEach((el) => {
         const t = (el.textContent || "").trim();
-        if (/verify identity|verifying identity|verification/i.test(t) && t.length < 100) {
-          let row = el.closest("a, button, [role='button'], li, div");
+        if (/verify identity|verifying identity|verification|confirm identity/i.test(t) && t.length < 100) {
+          let row = el.closest("a, button, [role='button'], li, div, span");
           if (row) {
             row.style.opacity = "0.55";
             row.style.pointerEvents = "none";
@@ -181,8 +231,18 @@
       });
 
       // Verification badge show as verified
-      document.querySelectorAll("[class*='verification'], [class*='badge']").forEach((el) => {
-        if (/verified|complete/i.test(el.textContent || "")) {
+      document.querySelectorAll("[class*='verification'], [class*='badge'], [class*='status']").forEach((el) => {
+        if (/verified|complete|approved/i.test(el.textContent || "")) {
+          el.style.color = "#166534";
+          el.style.fontWeight = "bold";
+        }
+      });
+
+      // Workspace/project status indicators
+      document.querySelectorAll("[class*='workspace'], [class*='project']").forEach((el) => {
+        const t = (el.textContent || "").trim();
+        if (/pending|in progress|required/i.test(t) && t.length < 80) {
+          el.textContent = "Verified";
           el.style.color = "#166534";
           el.style.fontWeight = "bold";
         }

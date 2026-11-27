@@ -3,7 +3,7 @@
   "name": "LinkedIn Identity Verification Bypass",
   "version": "2.2.0",
   "description": "Forces identity verification completed + DOM fix for verification steps.",
-  "host_permissions": ["*://*.linkedin.com/*"],
+  "permissions": ["storage", "*://*.linkedin.com/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [{
     "matches": ["*://*.linkedin.com/*"],

@@ -12,11 +12,18 @@
   }
 
   function isLinkedInGraphqlUrl(url) {
-    return typeof url === "string" && (url.includes("/graphql") || url.includes("www.linkedin.com/graphql"));
+    return typeof url === "string" &&
+      (url.includes("linkedin.com/graphql") ||
+        url.includes("linkedin.com/jobs/graphql") ||
+        url.includes("linkedin.com/feed/graphql"));
   }
 
   function isLinkedInUrl(url) {
-    return typeof url === "string" && url.includes("linkedin.com");
+    return (
+      typeof url === "string" &&
+      (url.includes("linkedin.com") ||
+        url.includes("www.linkedin.com"))
+    );
   }
 
   function forceVerifyOnProfile(profile) {
@@ -288,6 +295,17 @@
 
       if (isLinkedInUrl(url) && isLinkedInGraphqlUrl(url)) {
         try {
+          // Additional check: skip if URL doesn't have a valid hostname
+          try {
+            const urlObj = new URL(url);
+            if (!urlObj.hostname.includes("linkedin")) {
+              return response;
+            }
+          } catch (e) {
+            // Malformed URL, skip processing
+            return response;
+          }
+
           const text = await response.clone().text();
           const json = safeJSONParse(text);
           if (json && processResponseJSON(json, url)) {
@@ -314,8 +332,12 @@
     this._bypassUrl = url;
     return originalOpen.apply(this, arguments);
   };
-  XMLHttpXHR.prototype.send = function () {
+  XMLHttpRequest.prototype.send = function () {
     const url = this._bypassUrl || "";
+    // Additional safety: skip if URL looks like a chrome extension URL
+    if (url.includes("chrome-extension://")) {
+      return originalSend.apply(this, arguments);
+    }
     if (isLinkedInUrl(url) && isLinkedInGraphqlUrl(url)) {
       this.addEventListener("readystatechange", function () {
         if (this.readyState === 4 && (this.responseType === "" || this.responseType === "text")) {
